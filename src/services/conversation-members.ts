@@ -2,10 +2,10 @@ import { ConversationType } from '@appTypes';
 import type { Conversation } from '@entities';
 import { storageService } from './storage.service';
 
-export function serializeConversationMembers({
-  type,
-  members,
-}: Pick<Conversation, 'type' | 'members'>) {
+export function serializeConversationMembers(
+  { type, members }: Pick<Conversation, 'type' | 'members'>,
+  viewerId?: string
+) {
   return Promise.all(
     members.map(async ({ user, userId, unreadCount, role, softDeletedAt }) => ({
       userId,
@@ -13,7 +13,8 @@ export function serializeConversationMembers({
       lastSeenAt: user?.lastSeenAt ?? null,
       unreadCount,
       role,
-      softDeletedAt,
+      softDeletedAt:
+        type === ConversationType.PRIVATE && viewerId && userId !== viewerId ? null : softDeletedAt,
       ...(type === ConversationType.PRIVATE && {
         avatarUrl: await storageService.avatarReadUrl(user?.avatarUrl ?? null),
       }),

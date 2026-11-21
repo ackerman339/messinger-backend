@@ -90,6 +90,12 @@ class ConversationService {
     if (ringingCall) groupCallService.closeRingingNotifications(ringingCall, [targetUserId]);
   }
 
+  private lockPrivateConversation(manager: EntityManager, key: string) {
+    return manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `private:${key}`,
+    ]);
+  }
+
   private normalizeMembers(creatorId: string, members: string[]) {
     return [creatorId, ...members].filter((id, index, array) => array.indexOf(id) === index);
   }
@@ -122,9 +128,7 @@ class ConversationService {
         throw new ForbiddenException('CREATE_CONVERSATION:PRIVATE_CONVERSATION_REQUIRES_TWO_USERS');
       }
       privateKey = this.generatePrivateKey(uniqueMembers);
-      await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `private:${privateKey}`,
-      ]);
+      await this.lockPrivateConversation(manager, privateKey);
       const existing = await repository.findOne({
         where: { privateKey },
         relations: { members: { user: true } },
@@ -512,34 +516,30 @@ class ConversationService {
   }
 
   async deletePrivateConversation(userId: string, conversationId: string) {
-    const [conversation, member] = await Promise.all([
-      ConversationRepository.findById(conversationId),
-      ConversationMemberRepository.findMember(conversationId, userId),
-    ]);
-
-    if (!conversation) {
-      throw new NotFoundException('CONVERSATION:NOT_FOUND');
-    }
-
-    if (conversation.type !== ConversationType.PRIVATE) {
-      throw new ForbiddenException('CONVERSATION:INVALID_TYPE');
-    }
-
-    if (!member) {
-      throw new ForbiddenException('CONVERSATION:USER_NOT_MEMBER');
-    }
-
-    if (member.softDeletedAt) {
-      throw new ForbiddenException('CONVERSATION:ALREADY_DELETED');
-    }
-
     await AppDataSource.transaction(async (manager) => {
+      const conversation = await manager.findOne(Conversation, {
+        where: { id: conversationId },
+        select: { id: true, type: true, privateKey: true },
+      });
+      if (!conversation) return;
+      if (conversation.type !== ConversationType.PRIVATE) {
+        throw new ForbiddenException('CONVERSATION:INVALID_TYPE');
+      }
+
+      // Coordinate deletion both between participants and with message creation/restoration.
+      await this.lockPrivateConversation(manager, conversation.privateKey ?? conversationId);
+      if (!(await manager.existsBy(Conversation, { id: conversationId }))) return;
+
+      const member = await ConversationMemberRepository.findMember(conversationId, userId, manager);
+      if (!member) throw new ForbiddenException('CONVERSATION:USER_NOT_MEMBER');
+      if (member.softDeletedAt) return;
+
       await ConversationMemberRepository.markConversationAsDeleted(conversationId, userId, manager);
+      await ConversationMemberRepository.emptyMessages(conversationId, userId, manager);
       const remaining = await ConversationMemberRepository.getRemainingConversations(
         conversationId,
         manager
       );
-
       if (remaining === 0) {
         await ConversationRepository.deleteConversation(conversationId, manager);
       }
@@ -555,26 +555,41 @@ class ConversationService {
 
     const conversationsWithMessages = await Promise.all(
       page.map(async (conversation) => {
-        const { page, nextCursor } = await messageService.getConversationMessages(userId, {
-          conversationId: conversation.id,
-          limit: 20,
-        });
+        try {
+          const { page, nextCursor } = await messageService.getConversationMessages(userId, {
+            conversationId: conversation.id,
+            limit: 20,
+          });
 
-        return {
-          id: conversation.id,
-          type: conversation.type,
-          name: conversation.name,
-          messages: page,
-          messagesCursor: nextCursor,
-          createdAt: conversation.createdAt,
-          updatedAt: conversation.updatedAt,
-          lastMessage: page.at(0),
-          members: await serializeConversationMembers(conversation),
-        };
+          return {
+            id: conversation.id,
+            type: conversation.type,
+            name: conversation.name,
+            messages: page,
+            messagesCursor: nextCursor,
+            createdAt: conversation.createdAt,
+            updatedAt: conversation.updatedAt,
+            lastMessage: page.at(0),
+            members: await serializeConversationMembers(conversation, userId),
+          };
+        } catch (error) {
+          if (
+            error instanceof ForbiddenException &&
+            error.message === 'CONVERSATION:USER_NOT_MEMBER'
+          ) {
+            return null;
+          }
+          throw error;
+        }
       })
     );
 
-    return { page: conversationsWithMessages, nextCursor };
+    const last = page.at(-1);
+    return {
+      page: conversationsWithMessages.filter((conversation) => conversation !== null),
+      nextCursor:
+        nextCursor && last?.updatedAt ? `${last.updatedAt.getTime()}.${nextCursor}` : nextCursor,
+    };
   }
 
   async resetUnreadMessagesCount(userId: string, dto: ResetUnreadMessagesCountDto) {

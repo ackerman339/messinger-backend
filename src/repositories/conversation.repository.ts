@@ -2,6 +2,7 @@ import { EntityManager } from 'typeorm';
 import { AppDataSource } from '@config/database';
 import { ListConversationsDto } from '@dtos';
 import { Conversation } from '@entities';
+import { ConversationType } from '@appTypes';
 
 export const ConversationRepository = AppDataSource.getRepository(Conversation).extend({
   async saveConversation(conversation: Conversation, manager?: EntityManager) {
@@ -57,15 +58,18 @@ export const ConversationRepository = AppDataSource.getRepository(Conversation).
   },
 
   async getConversationList(userId: string, dto: Pick<ListConversationsDto, 'cursor' | 'limit'>) {
-    let cursorConversation;
     const { cursor, limit } = dto;
-
-    if (cursor) {
-      cursorConversation = await this.findOne({
-        where: {
-          id: cursor,
-        },
-      });
+    const cursorDate = "date_trunc('milliseconds', conversation.updatedAt)";
+    let cursorId: string | undefined;
+    let updatedAt: Date | null | undefined;
+    if (cursor?.includes('.')) {
+      const [timestamp, id] = cursor.split('.');
+      cursorId = id;
+      updatedAt = new Date(Number(timestamp));
+    } else if (cursor) {
+      const conversation = await this.findOne({ where: { id: cursor } });
+      cursorId = conversation?.id;
+      updatedAt = conversation?.updatedAt;
     }
 
     const idsQuery = this.createQueryBuilder('conversation')
@@ -79,25 +83,21 @@ export const ConversationRepository = AppDataSource.getRepository(Conversation).
       `,
         { userId }
       )
-      .orderBy('conversation.updatedAt', 'DESC', 'NULLS LAST')
+      .orderBy(cursorDate, 'DESC', 'NULLS LAST')
       .addOrderBy('conversation.id', 'DESC')
-      .take(limit + 1);
+      .limit(limit + 1);
 
-    if (cursorConversation) {
-      if (cursorConversation.updatedAt === null) {
-        idsQuery.andWhere('conversation.updatedAt IS NULL').andWhere('conversation.id < :id', {
-          id: cursorConversation.id,
-        });
-      } else {
-        idsQuery.andWhere(
-          `(
-          conversation.updatedAt < :cursorUpdatedAt
-          OR (conversation.updatedAt = :cursorUpdatedAt AND conversation.id < :cursorId)
-          OR conversation.updatedAt IS NULL
-        )`,
-          { cursorUpdatedAt: cursorConversation.updatedAt, cursorId: cursorConversation.id }
-        );
-      }
+    if (cursorId && updatedAt === null) {
+      idsQuery.andWhere('conversation.updatedAt IS NULL').andWhere('conversation.id < :cursorId', {
+        cursorId,
+      });
+    } else if (cursorId && updatedAt) {
+      idsQuery.andWhere(
+        `(${cursorDate} < :updatedAt
+          OR (${cursorDate} = :updatedAt AND conversation.id < :cursorId)
+          OR conversation.updatedAt IS NULL)`,
+        { cursorId, updatedAt }
+      );
     }
 
     const conversationIds = await idsQuery.getMany();
@@ -114,7 +114,12 @@ export const ConversationRepository = AppDataSource.getRepository(Conversation).
         'conversation.createdAt',
         'conversation.updatedAt',
       ])
-      .leftJoin('conversation.members', 'members', 'members.softDeletedAt IS NULL')
+      .leftJoin(
+        'conversation.members',
+        'members',
+        '(conversation.type = :privateType OR members.softDeletedAt IS NULL)',
+        { privateType: ConversationType.PRIVATE }
+      )
       .addSelect([
         'members.conversationId',
         'members.userId',
@@ -128,8 +133,9 @@ export const ConversationRepository = AppDataSource.getRepository(Conversation).
       .getMany();
 
     const rowsById = new Map(conversations.map((row) => [row.id, row]));
-    const orderedRows = conversationIds.map((conversation) => rowsById.get(conversation.id)!);
-
-    return orderedRows;
+    return conversationIds.flatMap(({ id }) => {
+      const row = rowsById.get(id);
+      return row ? [row] : [];
+    });
   },
 });

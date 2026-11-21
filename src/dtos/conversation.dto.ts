@@ -38,7 +38,7 @@ export const TypingSchema = z.object({
 
 export const ListConversationsSchema = z.object({
   userId: z.uuid().optional(),
-  cursor: z.uuid().optional(),
+  cursor: HistoryCursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(env.MAX_PAGE_SIZE).default(env.DEFAULT_PAGE_SIZE),
 });
 

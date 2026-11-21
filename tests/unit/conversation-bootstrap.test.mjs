@@ -81,7 +81,7 @@ test('private conversation members carry signed avatars in the bootstrap and rea
     type: 'PRIVATE',
     members: [
       { userId: 'user', user: { username: 'Alicia', avatarUrl: null } },
-      { userId: 'peer', user: { username: 'Roberto', avatarUrl } },
+      { userId: 'peer', softDeletedAt: null, user: { username: 'Roberto', avatarUrl } },
     ],
   };
   const serialized = await fixture([], conversation).getConversationBootstrap('user', {
