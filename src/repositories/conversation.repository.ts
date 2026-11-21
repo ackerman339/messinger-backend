@@ -117,12 +117,13 @@ export const ConversationRepository = AppDataSource.getRepository(Conversation).
       .leftJoin('conversation.members', 'members', 'members.softDeletedAt IS NULL')
       .addSelect([
         'members.conversationId',
+        'members.userId',
         'members.unreadCount',
         'members.role',
         'members.softDeletedAt',
       ])
       .leftJoin('members.user', 'user')
-      .addSelect(['user.id', 'user.username', 'user.lastSeenAt'])
+      .addSelect(['user.id', 'user.username', 'user.lastSeenAt', 'user.avatarUrl'])
       .whereInIds(conversationIds)
       .getMany();
 

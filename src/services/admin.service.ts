@@ -21,7 +21,7 @@ class AdminService {
   }
 
   async deleteUser(dto: UserDto) {
-    await AppDataSource.transaction(async (manager) => {
+    const avatarUrl = await AppDataSource.transaction(async (manager) => {
       // 1. Get the conversations where the user is a member.
       const memberships = await manager.find(ConversationMember, {
         where: {
@@ -99,10 +99,17 @@ class AdminService {
       // conversation_members -> CASCADE
       // pending uploads -> CASCADE
       // messages.sender_id -> SET NULL
-      await manager.delete(User, {
-        id: dto.userId,
-      });
+      const result = await manager
+        .createQueryBuilder()
+        .delete()
+        .from(User)
+        .where({ id: dto.userId })
+        .returning(['avatarUrl'])
+        .execute();
+      const [user] = result.raw as { avatar_url: string | null }[];
+      return user?.avatar_url ?? null;
     });
+    await storageService.removeAvatar(avatarUrl);
   }
 
   async deleteAdmin(dto: UserDto) {

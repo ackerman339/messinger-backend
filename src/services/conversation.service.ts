@@ -13,6 +13,7 @@ import { groupEvents } from '@events';
 import { Conversation, ConversationMember, GroupInvitation, User } from '@entities';
 import { messageService } from '@services';
 import { groupCallService } from './group-call.service';
+import { serializeConversationMembers } from './conversation-members';
 import { paginate } from '@utils';
 
 import {
@@ -568,14 +569,7 @@ class ConversationService {
           createdAt: conversation.createdAt,
           updatedAt: conversation.updatedAt,
           lastMessage: page.at(0),
-          members: conversation.members.map((member) => ({
-            userId: member.user.id,
-            username: member.user.username,
-            lastSeenAt: member.user.lastSeenAt,
-            unreadCount: member.unreadCount,
-            role: member.role,
-            softDeletedAt: member.softDeletedAt,
-          })),
+          members: await serializeConversationMembers(conversation),
         };
       })
     );

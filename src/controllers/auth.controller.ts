@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { authService, userService } from '@services';
+import { authService, storageService, userService } from '@services';
 import { SignInDto } from '@dtos';
 import { getClientInfo, setAuthCookies, clearAuthCookies } from '@utils';
 
@@ -16,7 +16,7 @@ export async function signin(req: Request, res: Response) {
     result: {
       id,
       userCode,
-      avatarUrl,
+      avatarUrl: await storageService.avatarReadUrl(avatarUrl),
       role,
       createdAt,
       updatedAt,
@@ -40,7 +40,7 @@ export async function mobileSignin(req: Request, res: Response) {
     result: {
       id,
       userCode,
-      avatarUrl,
+      avatarUrl: await storageService.avatarReadUrl(avatarUrl),
       role,
       createdAt,
       updatedAt,

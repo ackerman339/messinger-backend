@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { addHours } from 'date-fns';
 import {
@@ -5,12 +6,14 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectsCommand,
+  DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { r2Client } from '@config/r2-client';
+import { r2Client, r2Endpoint } from '@config/r2-client';
 import { env } from '@config/environment';
 import { BadRequestException } from '@exceptions';
+import { logger } from '@config/logger';
 import { UploadDto, MessageAttachmentDto } from '@dtos';
 import {
   type AttachmentInput,
@@ -25,7 +28,70 @@ type ProcessAttachmentsParams = {
   manager?: EntityManager;
 };
 
+function avatarFormat(data: Buffer) {
+  if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+    return { extension: 'jpg', contentType: 'image/jpeg' };
+  }
+  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return { extension: 'png', contentType: 'image/png' };
+  }
+  if (
+    data.subarray(0, 4).equals(Buffer.from('RIFF')) &&
+    data.subarray(8, 12).equals(Buffer.from('WEBP'))
+  ) {
+    return { extension: 'webp', contentType: 'image/webp' };
+  }
+  throw new BadRequestException('INVALID_AVATAR');
+}
+
+const bucketUrl = `${r2Endpoint}/${env.R2_BUCKET_NAME}/`;
+const avatarUrlTtlSeconds = 7 * 24 * 60 * 60;
+
+function avatarStorageKey(avatarUrl: string | null) {
+  if (!avatarUrl?.startsWith(bucketUrl)) return null;
+
+  const key = avatarUrl.slice(bucketUrl.length);
+  return /^avatars\/[a-f0-9-]{36}\.(jpg|png|webp)$/.test(key) ? key : null;
+}
+
 class StorageService {
+  async storeAvatar(data: Buffer) {
+    const { extension, contentType } = avatarFormat(data);
+    const key = `avatars/${randomUUID()}.${extension}`;
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+        Body: data,
+        ContentLength: data.length,
+        ContentType: contentType,
+        CacheControl: 'private, max-age=3600',
+      })
+    );
+    return `${bucketUrl}${key}`;
+  }
+
+  async avatarReadUrl(avatarUrl: string | null) {
+    const key = avatarStorageKey(avatarUrl);
+    if (!key) return avatarUrl;
+
+    return getSignedUrl(r2Client, new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }), {
+      expiresIn: avatarUrlTtlSeconds,
+    });
+  }
+
+  async removeAvatar(avatarUrl: string | null, { required = false } = {}) {
+    const key = avatarStorageKey(avatarUrl);
+    if (!key) return;
+
+    try {
+      await r2Client.send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
+    } catch (error) {
+      if (required) throw error;
+      logger.warn('Could not delete avatar from R2', { key, error });
+    }
+  }
+
   private async createPresignedUrl({ key, contentType }: { key: string; contentType: string }) {
     const command = new PutObjectCommand({
       Bucket: env.R2_BUCKET_NAME,

@@ -205,3 +205,10 @@ messinger-backend/
 ├── eslint.config.mjs
 └── vitest.config.ts
 ```
+
+### Avatars
+
+Each environment uses its existing `R2_BUCKET_NAME` for both attachments and avatars.
+Avatar objects use the key `avatars/<uuid>.<ext>`. The database stores the Cloudflare
+object URL in `users.avatar_url` and the API returns an R2 read URL signed for seven
+days. Keep the bucket private.

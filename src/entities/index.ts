@@ -12,3 +12,4 @@ export * from './push-subscription.entity';
 export * from './call.entity';
 export * from './call-negotiation.entity';
 export * from './group-call.entity';
+export * from './contact.entity';

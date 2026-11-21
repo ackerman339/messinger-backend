@@ -6,6 +6,7 @@ import { AppDataSource } from '@config/database';
 import { MessageStatus, ConversationType } from '@appTypes';
 import { NotFoundException, ForbiddenException } from '@exceptions';
 import { conversationService, storageService } from '@services';
+import { serializeConversationMembers } from './conversation-members';
 
 import {
   PrivateMessageDto,
@@ -99,7 +100,7 @@ class MessageService {
     });
   }
 
-  serializeMessage(
+  async serializeMessage(
     message: Pick<Message, 'id' | 'createdAt' | 'senderId' | 'conversationId' | 'attachments'> & {
       content: string;
       location?: LocationState;
@@ -131,14 +132,7 @@ class MessageService {
         messages: [data],
         messagesCursor: null,
         lastMessage: data,
-        members: conversation.members.map(({ user, userId, unreadCount, role, softDeletedAt }) => ({
-          userId,
-          username: user.username,
-          lastSeenAt: user.lastSeenAt,
-          unreadCount,
-          role,
-          softDeletedAt,
-        })),
+        members: await serializeConversationMembers(conversation),
       },
     };
   }

@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { contactRouter } from '@controllers/contact.controller';
+import { profileRouter } from '@controllers/profile.controller';
 import { UserRole } from '@appTypes';
 import { validateDTO, authenticate, authorize } from '@middlewares';
 
@@ -78,6 +80,8 @@ router.post('/sign-in', validateDTO(signInSchema), signin);
 router.post('/mobile/sign-in', validateDTO(signInSchema), mobileSignin);
 router.post('/logout', authenticate, logout);
 router.get('/me', authenticate, getMe);
+router.use(profileRouter);
+router.use('/contacts', contactRouter);
 router.post('/refresh', authenticate, (_req, res) => {
   res.sendStatus(204);
 });

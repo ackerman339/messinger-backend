@@ -18,7 +18,7 @@ export async function privateMessageHandler({
     senderId,
     payload
   );
-  const data = messageService.serializeMessage(savedMessage, savedMessage.conversation);
+  const data = await messageService.serializeMessage(savedMessage, savedMessage.conversation);
 
   if (!replayed) {
     for (const member of members) {

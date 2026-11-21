@@ -182,6 +182,7 @@ test('all three call history routes authenticate and authorize the requested rol
       (path, ...handlers) => registered.push({ method, path, handlers }),
     ])
   );
+  router.use = () => {};
   const authenticate = () => {};
   const authorize = (...roles) => Object.assign(() => {}, { roles });
   const schemas = new Proxy({}, { get: () => ({ pick: () => ({}) }) });
@@ -192,6 +193,8 @@ test('all three call history routes authenticate and authorize the requested rol
     '@middlewares': { authenticate, authorize, validateDTO: () => () => {} },
     '@dtos': schemas,
     '@controllers': controllers,
+    '@controllers/contact.controller': { contactRouter: {} },
+    '@controllers/profile.controller': { profileRouter: {} },
   });
   const histories = registered.filter((route) => route.path.startsWith('/call/histories'));
   assert.deepEqual(

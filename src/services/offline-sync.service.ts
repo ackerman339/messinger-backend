@@ -25,7 +25,10 @@ class OfflineSyncService {
       const content = messageService.decodeContent(message);
       sendMessage(connection, {
         type: WS_SERVER_EVENTS.NEW_MESSAGE,
-        data: messageService.serializeMessage({ ...message, ...content }, message.conversation),
+        data: await messageService.serializeMessage(
+          { ...message, ...content },
+          message.conversation
+        ),
       });
     }
   }

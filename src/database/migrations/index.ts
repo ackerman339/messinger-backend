@@ -20,3 +20,4 @@ export * from './1795000000000-GroupCallsMigration';
 export * from './1795001000000-GroupCallRingingMigration';
 export * from './1795002000000-MessageReceiptsMigration';
 export * from './1795003000000-LocationMessagesMigration';
+export * from './1795004000000-ContactsMigration';
