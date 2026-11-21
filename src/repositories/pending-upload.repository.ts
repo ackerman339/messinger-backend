@@ -22,6 +22,7 @@ export const PendingUploadRepository = AppDataSource.getRepository(PendingUpload
         id,
         userId,
       },
+      ...(manager ? { lock: { mode: 'pessimistic_write' as const } } : {}),
     });
   },
 
@@ -33,9 +34,18 @@ export const PendingUploadRepository = AppDataSource.getRepository(PendingUpload
     });
   },
 
-  async deleteExpired() {
-    await this.delete({
-      expiresAt: LessThan(new Date()),
+  async withExpiredUploads(process: (keys: string[]) => Promise<void>) {
+    await AppDataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(PendingUpload);
+      const expired = await repo.find({
+        where: { expiresAt: LessThan(new Date()) },
+        order: { expiresAt: 'ASC', id: 'ASC' },
+        take: 500,
+        lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' },
+      });
+      if (!expired.length) return;
+      await process(expired.map(({ storageKey }) => storageKey));
+      await repo.delete(expired.map(({ id }) => id));
     });
   },
 });

@@ -1,5 +1,5 @@
 import { AppDataSource } from '@config/database';
-import { MessageAttachment } from '@entities';
+import { ConversationMember, MessageAttachment } from '@entities';
 import { EntityManager } from 'typeorm';
 
 export type AttachmentInput = Pick<
@@ -16,6 +16,23 @@ export const MessageAttachmentRepository = AppDataSource.getRepository(MessageAt
     }
 
     await repository.insert(attachments);
+  },
+
+  async findForwardable(userId: string, ids: string[]) {
+    return this.createQueryBuilder('attachment')
+      .innerJoin('attachment.message', 'message')
+      .innerJoin(
+        ConversationMember,
+        'member',
+        'member.conversation_id = message.conversation_id AND member.user_id = :userId',
+        { userId }
+      )
+      .where('attachment.id IN (:...ids)', { ids })
+      .andWhere('member.soft_deleted_at IS NULL')
+      .andWhere(
+        '(member.empty_messages_at IS NULL OR message.created_at > member.empty_messages_at)'
+      )
+      .getMany();
   },
 
   async findByMessageId(messageId: string, manager?: EntityManager) {

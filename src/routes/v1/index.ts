@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { statusRouter } from './statuses';
 import { contactRouter } from '@controllers/contact.controller';
 import { profileRouter } from '@controllers/profile.controller';
 import { UserRole } from '@appTypes';
@@ -15,6 +16,7 @@ import {
   RemoveMemberSchema,
   UploadSchema,
   DownloadSchema,
+  ForwardAttachmentsSchema,
   GetUserByCodeSchema,
   AdminSchema,
   UserSchema,
@@ -48,6 +50,7 @@ import {
   getMe,
   processUpload,
   downloadAttachment,
+  prepareForwardedAttachments,
   getUserByCode,
   createAdmin,
   adminSignIn,
@@ -82,6 +85,7 @@ router.post('/logout', authenticate, logout);
 router.get('/me', authenticate, getMe);
 router.use(profileRouter);
 router.use('/contacts', contactRouter);
+router.use('/statuses', statusRouter);
 router.post('/refresh', authenticate, (_req, res) => {
   res.sendStatus(204);
 });
@@ -93,6 +97,14 @@ router.post(
   authorize(UserRole.USER),
   validateDTO(UploadSchema),
   processUpload
+);
+
+router.post(
+  '/attachments/forward',
+  authenticate,
+  authorize(UserRole.USER),
+  validateDTO(ForwardAttachmentsSchema),
+  prepareForwardedAttachments
 );
 
 router.get(

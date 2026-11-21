@@ -106,7 +106,13 @@ test('live locations are encrypted, can only be changed by the sender, and stop 
     senderId: sender,
     conversationId: crypto.randomUUID(),
     createdAt: new Date(),
-    ...messageService.encodeContent('Ubicación', { ...initial, expiresAt: timestamp + 900000 }),
+    ...messageService.encodeContent(
+      'Ubicación',
+      { ...initial, expiresAt: timestamp + 900000 },
+      {
+        reply: { messageId: 'source-message', senderId: sender, excerpt: '¿Dónde estás?' },
+      }
+    ),
   };
   assert.equal(row.cipheredContent.includes('-74'), false);
   assert.equal(messageService.decodeContent(row).location.latitude, 4.6);
@@ -118,11 +124,56 @@ test('live locations are encrypted, can only be changed by the sender, and stop 
   const newest = { ...initial, latitude: 4.61, capturedAt: timestamp };
   const updated = await messageService.updateLiveLocation(sender, messageId, newest);
   assert.equal(updated.data.location.latitude, 4.61);
+  assert.equal(messageService.decodeContent(row).reply.excerpt, '¿Dónde estás?');
   assert.deepEqual(updated.memberIds, [sender, 'recipient']);
   assert.equal(await messageService.updateLiveLocation(sender, messageId, initial), null);
   assert.ok((await messageService.updateLiveLocation(sender, messageId)).data.location.stoppedAt);
   await assert.rejects(
     messageService.updateLiveLocation(sender, messageId, newest),
     /LOCATION:ENDED/
+  );
+});
+
+test('reply previews are encrypted and scoped to the chat', async () => {
+  const messageId = crypto.randomUUID();
+  const conversationId = crypto.randomUUID();
+  const original = { id: messageId, senderId: 'sender', createdAt: new Date(), attachments: [] };
+  const manager = {
+    getRepository: () => ({
+      async findOne({ where }) {
+        return where.id === messageId && where.conversationId === conversationId ? original : null;
+      },
+    }),
+  };
+  const { messageService } = load('services/message.service', {
+    'node:crypto': cryptoModule,
+    '@entities': {},
+    '@config/environment': { env: { MESSAGE_ENCRYPTION_KEY: Buffer.alloc(32) } },
+    '@exceptions': { ForbiddenException: Error, NotFoundException: Error },
+  });
+  Object.assign(original, messageService.encodeContent('Contenido citado'));
+  const reply = await messageService.getReply(manager, conversationId, {}, messageId);
+  assert.deepEqual(reply, { messageId, senderId: 'sender', excerpt: 'Contenido citado' });
+  const saved = messageService.encodeContent('Respuesta', undefined, { reply });
+  assert.equal(saved.hasMessageDetails, true);
+  assert.doesNotMatch(saved.cipheredContent, /Contenido citado|Respuesta/);
+  assert.deepEqual(messageService.decodeContent(saved), { content: 'Respuesta', reply });
+  assert.deepEqual(
+    messageService.decodeContent(
+      messageService.encodeContent('Reenvío', undefined, { forwarded: true })
+    ),
+    { content: 'Reenvío', forwarded: true }
+  );
+  await assert.rejects(
+    messageService.getReply(manager, 'other-chat', {}, messageId),
+    /REPLY_NOT_AVAILABLE/
+  );
+  await assert.rejects(
+    messageService.getReply(manager, conversationId, { softDeletedAt: new Date() }, messageId),
+    /REPLY_NOT_AVAILABLE/
+  );
+  await assert.rejects(
+    messageService.getReply(manager, conversationId, { emptyMessagesAt: new Date() }, messageId),
+    /REPLY_NOT_AVAILABLE/
   );
 });

@@ -25,6 +25,8 @@ export async function groupMessageHandler({ connection, message }: WsHandlers<Gr
     conversationId,
     content: savedMessage.content,
     ...(savedMessage.location ? { location: savedMessage.location } : {}),
+    ...(savedMessage.reply ? { reply: savedMessage.reply } : {}),
+    ...(savedMessage.forwarded ? { forwarded: savedMessage.forwarded } : {}),
     createdAt: savedMessage.createdAt,
     attachments: savedMessage.savedAttachments,
   };

@@ -13,3 +13,5 @@ export * from './call.entity';
 export * from './call-negotiation.entity';
 export * from './group-call.entity';
 export * from './contact.entity';
+export * from './status.entity';
+export * from './status-view.entity';

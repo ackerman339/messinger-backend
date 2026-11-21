@@ -131,3 +131,45 @@ test('existing M4A voice notes receive a signed download URL with the supported 
   assert.equal(request.signing[0].ResponseContentType, 'audio/mp4');
   assert.equal(request.signing[0].Key, storageKey);
 });
+
+test('forwarded attachments are available only from an accessible message and use a distinct storage key', async () => {
+  const copies = [];
+  const original = { id, storageKey, fileName: 'voice.m4a', contentType: 'audio/mp4', size: '4' };
+  const { storageService } = load('services/storage.service', {
+    '@config/r2-client': {
+      r2Endpoint: 'https://example.r2.cloudflarestorage.com',
+      r2Client: {
+        send: async (command) => {
+          copies.push(command.input);
+        },
+      },
+    },
+    '@config/environment': { env: { R2_BUCKET_NAME: 'messages' } },
+    '@exceptions': { NotFoundException: Error },
+    '@config/logger': {},
+    '@repositories': {
+      MessageAttachmentRepository: {
+        findForwardable: async (userId) => (userId === 'member' ? [original] : []),
+      },
+      PendingUploadRepository: {
+        createUploads: async (items) => items.map((item) => ({ ...item, id: 'new-upload' })),
+      },
+    },
+  });
+  await assert.rejects(
+    storageService.prepareForwardedAttachments('outsider', [id]),
+    /ATTACHMENT:NOT_FOUND/
+  );
+  assert.equal(copies.length, 0);
+  const [upload] = await storageService.prepareForwardedAttachments('member', [id]);
+  assert.equal(upload.id, 'new-upload');
+  assert.equal(upload.size, 4);
+  assert.notEqual(upload.storageKey, storageKey);
+  assert.deepEqual(copies, [
+    {
+      Bucket: 'messages',
+      Key: upload.storageKey,
+      CopySource: `messages/${storageKey}`,
+    },
+  ]);
+});

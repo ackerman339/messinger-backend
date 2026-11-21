@@ -58,6 +58,9 @@ export class Message {
   @Column({ type: 'boolean', default: false })
   isLocation: boolean;
 
+  @Column({ type: 'boolean', default: false })
+  hasMessageDetails: boolean;
+
   @Column({ type: 'timestamptz', nullable: true })
   locationExpiresAt: Date | null;
 

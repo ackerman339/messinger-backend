@@ -1,6 +1,6 @@
 import { pipeline } from 'node:stream/promises';
 import { Request, Response } from 'express';
-import { UploadDto, DownloadDto } from '@dtos';
+import { UploadDto, DownloadDto, ForwardAttachmentsDto } from '@dtos';
 import { BadRequestException } from '@exceptions';
 import { storageService } from '@services/storage.service';
 import { MessageAttachmentRepository } from '@repositories';
@@ -19,6 +19,23 @@ export async function processUpload(_req: Request, res: Response) {
       presignedUrls,
       pendingUploads,
     },
+  });
+}
+
+export async function prepareForwardedAttachments(_req: Request, res: Response) {
+  const { attachmentIds } = res.locals.validatedDto as ForwardAttachmentsDto;
+  const uploads = await storageService.prepareForwardedAttachments(
+    res.locals.userId!,
+    attachmentIds
+  );
+  res.json({
+    result: uploads.map(({ id, fileName, contentType, storageKey, size }) => ({
+      id,
+      fileName,
+      contentType,
+      storageKey,
+      size: Number(size),
+    })),
   });
 }
 

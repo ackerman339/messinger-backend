@@ -14,6 +14,8 @@ const MessageContentSchema = z.object({
   content: z.string().min(1).max(5000),
   attachments: z.array(MessageAttachmentSchema).max(10).default([]),
   location: LocationInputSchema.optional(),
+  replyToMessageId: z.uuid().optional(),
+  forwarded: z.literal(true).optional(),
 });
 
 export const PrivateMessageSchema = MessageContentSchema.extend({

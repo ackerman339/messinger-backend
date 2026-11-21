@@ -21,3 +21,5 @@ export * from './1795001000000-GroupCallRingingMigration';
 export * from './1795002000000-MessageReceiptsMigration';
 export * from './1795003000000-LocationMessagesMigration';
 export * from './1795004000000-ContactsMigration';
+export * from './1795005000000-MessageDetailsMigration';
+export * from './1795006000000-StatusesMigration';

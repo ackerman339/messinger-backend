@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { addHours } from 'date-fns';
 import {
+  CopyObjectCommand,
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -13,7 +14,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2Client, r2Endpoint } from '@config/r2-client';
 import { env } from '@config/environment';
-import { BadRequestException } from '@exceptions';
+import { BadRequestException, NotFoundException } from '@exceptions';
 import { logger } from '@config/logger';
 import { UploadDto, MessageAttachmentDto } from '@dtos';
 import {
@@ -133,7 +134,7 @@ class StorageService {
     }
   }
 
-  async prepareUploads(userId: string, { files }: UploadDto) {
+  private stageUploads(userId: string, files: UploadDto['files']) {
     const expiresAt = addHours(new Date(), 24);
     const uploads = files.map((file) => {
       const storageKey = `users/${userId}/attachments/` + `${crypto.randomUUID()}.bin`;
@@ -148,8 +149,12 @@ class StorageService {
       };
     });
 
+    return PendingUploadRepository.createUploads(uploads);
+  }
+
+  async prepareUploads(userId: string, { files }: UploadDto) {
     const presignedUrls = [];
-    const pendingUploads = await PendingUploadRepository.createUploads(uploads);
+    const pendingUploads = await this.stageUploads(userId, files);
 
     for (const upload of pendingUploads) {
       const { url, key } = await this.createPresignedUrl({
@@ -161,6 +166,77 @@ class StorageService {
     }
 
     return { presignedUrls, pendingUploads };
+  }
+
+  async prepareForwardedAttachments(userId: string, ids: string[]) {
+    const attachments = await MessageAttachmentRepository.findForwardable(userId, ids);
+    const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]));
+    const sources = ids.map((id) => {
+      const source = byId.get(id);
+      if (!source) throw new NotFoundException('ATTACHMENT:NOT_FOUND');
+      return source;
+    });
+    const uploads = await this.stageUploads(
+      userId,
+      sources.map((source) => ({
+        fileName: source.fileName,
+        size: Number(source.size),
+        contentType: source.contentType,
+      }))
+    );
+    const copies = await Promise.allSettled(
+      uploads.map((upload, index) =>
+        r2Client.send(
+          new CopyObjectCommand({
+            Bucket: env.R2_BUCKET_NAME,
+            Key: upload.storageKey,
+            CopySource: [env.R2_BUCKET_NAME, ...sources[index].storageKey.split('/')]
+              .map(encodeURIComponent)
+              .join('/'),
+          })
+        )
+      )
+    );
+    if (copies.some(({ status }) => status === 'rejected')) {
+      try {
+        await this.deleteFiles(uploads.map(({ storageKey }) => storageKey));
+        await Promise.all(uploads.map(({ id }) => PendingUploadRepository.deleteById(id)));
+      } catch (error) {
+        logger.warn('Could not clean up failed forwarded attachments', { error });
+      }
+      throw new BadRequestException('ATTACHMENT:FORWARD_UNAVAILABLE');
+    }
+    return uploads;
+  }
+
+  async claimStatusUpload(id: string, userId: string, manager: EntityManager) {
+    const upload = await PendingUploadRepository.findByIdAndUser(id, userId, manager);
+    if (!upload || upload.expiresAt <= new Date()) {
+      throw new BadRequestException('ATTACHMENT:INVALID_UPLOAD');
+    }
+    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime))$/.test(upload.contentType)) {
+      throw new BadRequestException('STATUS:UNSUPPORTED_MEDIA');
+    }
+    if (!(await this.objectExists(upload.storageKey))) {
+      throw new BadRequestException('ATTACHMENT:UPLOAD_NOT_FOUND');
+    }
+    await PendingUploadRepository.deleteById(id, manager);
+    return upload;
+  }
+
+  statusMediaUrl(storageKey: string, contentType: string, expiresAt: Date) {
+    const remaining = Math.floor((expiresAt.getTime() - Date.now()) / 1000);
+    if (remaining <= 0) throw new NotFoundException('STATUS:NOT_FOUND');
+    return getSignedUrl(
+      r2Client,
+      new GetObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: storageKey,
+        ResponseContentType: contentType,
+        ResponseCacheControl: 'private, no-store',
+      }),
+      { expiresIn: Math.min(300, remaining) }
+    );
   }
 
   async processMessageAttachments({
@@ -249,6 +325,10 @@ class StorageService {
     });
   }
 
+  async purgeExpiredUploads() {
+    await PendingUploadRepository.withExpiredUploads((keys) => this.deleteFiles(keys));
+  }
+
   async deleteFiles(storageKeys: string[]) {
     const MAX_KEYS_PER_BATCH = 1000;
 
@@ -257,7 +337,7 @@ class StorageService {
     for (let i = 0; i < storageKeys.length; i += MAX_KEYS_PER_BATCH) {
       const batch = storageKeys.slice(i, i + MAX_KEYS_PER_BATCH);
 
-      await r2Client.send(
+      const result = await r2Client.send(
         new DeleteObjectsCommand({
           Bucket: env.R2_BUCKET_NAME,
           Delete: {
@@ -266,6 +346,7 @@ class StorageService {
           },
         })
       );
+      if (result.Errors?.length) throw new Error('R2 could not delete every object in the batch');
     }
   }
 }

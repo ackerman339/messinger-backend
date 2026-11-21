@@ -143,10 +143,15 @@ export const UploadSchema = z.object({
   files: z.array(FileSchema).min(1).max(10),
 });
 
+export const ForwardAttachmentsSchema = z.object({
+  attachmentIds: z.array(z.uuid()).min(1).max(10),
+});
+
 export const DownloadSchema = z.object({
   attachmentId: z.uuid(),
   format: z.literal('audio-bytes').optional(),
 });
 
 export type UploadDto = z.infer<typeof UploadSchema>;
+export type ForwardAttachmentsDto = z.infer<typeof ForwardAttachmentsSchema>;
 export type DownloadDto = z.infer<typeof DownloadSchema>;

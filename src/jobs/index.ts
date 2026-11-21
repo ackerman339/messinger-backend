@@ -3,6 +3,7 @@ import type { ScheduledTask } from 'node-cron';
 
 import { deleteMessagesJob } from './delete-messages.job';
 import { expireCallsJob } from './expire-calls-job';
+import { expireStatusesJob } from './expire-statuses-job';
 
 type Job = {
   name: string;
@@ -10,6 +11,7 @@ type Job = {
 };
 
 const jobs: Job[] = [
+  { name: 'Expire statuses job', instance: expireStatusesJob },
   {
     name: 'Delete messages job',
     instance: deleteMessagesJob,

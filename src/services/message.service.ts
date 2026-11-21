@@ -28,8 +28,13 @@ import {
   MessageAttachmentRepository,
 } from '@repositories';
 
+type MessageReply = { messageId: string; senderId: string | null; excerpt: string };
+type MessageDetails = { reply?: MessageReply; forwarded?: true };
+type DecodedContent = MessageDetails & { content: string; location?: LocationState };
+type EncryptedMessageBody = MessageDetails & { content: string; point?: LocationPoint };
+
 class MessageService {
-  private cipherMessage(content: string) {
+  cipherMessage(content: string) {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', env.MESSAGE_ENCRYPTION_KEY, iv);
 
@@ -63,13 +68,26 @@ class MessageService {
 
   decodeContent(
     message: Pick<Message, 'cipheredContent' | 'iv' | 'authTag'> &
-      Partial<Pick<Message, 'isLocation' | 'locationExpiresAt' | 'locationStoppedAt'>>
-  ): { content: string; location?: LocationState } {
+      Partial<
+        Pick<
+          Message,
+          'isLocation' | 'locationExpiresAt' | 'locationStoppedAt' | 'hasMessageDetails'
+        >
+      >
+  ): DecodedContent {
     const decoded = this.decipherMessage(message.cipheredContent, message.iv, message.authTag);
-    if (!message.isLocation) return { content: decoded };
-    const point = JSON.parse(decoded) as LocationPoint;
+    const body = message.hasMessageDetails
+      ? (JSON.parse(decoded) as EncryptedMessageBody)
+      : undefined;
+    const details = {
+      ...(body?.reply ? { reply: body.reply } : {}),
+      ...(body?.forwarded ? { forwarded: true as const } : {}),
+    };
+    if (!message.isLocation) return { content: body?.content ?? decoded, ...details };
+    const point = body?.point ?? (JSON.parse(decoded) as LocationPoint);
     return {
       content: message.locationExpiresAt ? 'Ubicación en tiempo real' : 'Ubicación compartida',
+      ...details,
       location: {
         ...point,
         ...(message.locationExpiresAt ? { expiresAt: message.locationExpiresAt.getTime() } : {}),
@@ -78,13 +96,44 @@ class MessageService {
     };
   }
 
-  private encodeContent(content: string, location?: LocationInput) {
-    if (!location) return this.cipherMessage(content);
-    const { expiresAt, ...point } = location;
+  private encodeContent(content: string, location?: LocationInput, details: MessageDetails = {}) {
+    const { expiresAt, ...point } = location ?? {};
+    const hasMessageDetails = !!(details.reply || details.forwarded);
+    const body = hasMessageDetails
+      ? JSON.stringify({ content, ...details, ...(location ? { point } : {}) })
+      : location
+        ? JSON.stringify(point)
+        : content;
     return {
-      ...this.cipherMessage(JSON.stringify(point)),
-      isLocation: true,
-      locationExpiresAt: expiresAt ? new Date(expiresAt) : null,
+      ...this.cipherMessage(body),
+      ...(hasMessageDetails ? { hasMessageDetails } : {}),
+      ...(location
+        ? { isLocation: true, locationExpiresAt: expiresAt ? new Date(expiresAt) : null }
+        : {}),
+    };
+  }
+
+  private async getReply(
+    manager: EntityManager,
+    conversationId: string,
+    member: ConversationMember | null | undefined,
+    replyToMessageId?: string
+  ): Promise<MessageReply | undefined> {
+    if (!replyToMessageId) return;
+    if (!member || member.softDeletedAt)
+      throw new ForbiddenException('MESSAGE:REPLY_NOT_AVAILABLE');
+    const source = await manager.getRepository(Message).findOne({
+      where: { id: replyToMessageId, conversationId },
+      relations: { attachments: true },
+    });
+    if (!source || (member.emptyMessagesAt && source.createdAt <= member.emptyMessagesAt)) {
+      throw new NotFoundException('MESSAGE:REPLY_NOT_AVAILABLE');
+    }
+    const { content } = this.decodeContent(source);
+    return {
+      messageId: source.id,
+      senderId: source.senderId,
+      excerpt: (content.trim() || source.attachments?.[0]?.fileName || 'Mensaje').slice(0, 240),
     };
   }
 
@@ -101,10 +150,8 @@ class MessageService {
   }
 
   async serializeMessage(
-    message: Pick<Message, 'id' | 'createdAt' | 'senderId' | 'conversationId' | 'attachments'> & {
-      content: string;
-      location?: LocationState;
-    },
+    message: Pick<Message, 'id' | 'createdAt' | 'senderId' | 'conversationId' | 'attachments'> &
+      DecodedContent,
     conversation?: Message['conversation']
   ) {
     const { id, createdAt, senderId, conversationId, content, attachments } = message;
@@ -116,6 +163,8 @@ class MessageService {
       createdAt,
       content,
       ...(message.location ? { location: message.location } : {}),
+      ...(message.reply ? { reply: message.reply } : {}),
+      ...(message.forwarded ? { forwarded: message.forwarded } : {}),
       attachments,
       type: 'MESSAGE' as const,
     };
@@ -139,7 +188,15 @@ class MessageService {
 
   async createPrivateMessage(
     senderId: string,
-    { receiverId, content, attachments, clientMessageId, location }: PrivateMessageDto
+    {
+      receiverId,
+      content,
+      attachments,
+      clientMessageId,
+      location,
+      replyToMessageId,
+      forwarded,
+    }: PrivateMessageDto
   ) {
     return AppDataSource.transaction(async (manager) => {
       const replay = await this.findReplay(manager, senderId, clientMessageId);
@@ -161,7 +218,6 @@ class MessageService {
           },
         };
       }
-      const encoded = this.encodeContent(content, location);
       const conversation = await conversationService.getOrCreatePrivateConversation(
         {
           type: ConversationType.PRIVATE,
@@ -174,6 +230,8 @@ class MessageService {
       const members = conversation.members;
       const sender = members.find((member) => member.userId === senderId);
       const receiver = members.find((member) => member.userId === receiverId);
+      const reply = await this.getReply(manager, conversation.id, sender, replyToMessageId);
+      const encoded = this.encodeContent(content, location, { reply, forwarded });
 
       if (sender?.softDeletedAt) {
         await ConversationMemberRepository.restoreConversation(conversation.id, senderId, manager);
@@ -251,7 +309,15 @@ class MessageService {
 
   async createGroupMessage(
     senderId: string,
-    { conversationId, content, attachments, clientMessageId, location }: GroupMessageDto
+    {
+      conversationId,
+      content,
+      attachments,
+      clientMessageId,
+      location,
+      replyToMessageId,
+      forwarded,
+    }: GroupMessageDto
   ) {
     return AppDataSource.transaction(async (manager) => {
       const replay = await this.findReplay(manager, senderId, clientMessageId);
@@ -296,7 +362,8 @@ class MessageService {
         throw new ForbiddenException('GROUP:USER_LEFT_GROUP');
       }
 
-      const encoded = this.encodeContent(content, location);
+      const reply = await this.getReply(manager, conversation.id, member, replyToMessageId);
+      const encoded = this.encodeContent(content, location, { reply, forwarded });
 
       const message = MessageRepository.create({
         conversationId,
@@ -445,7 +512,8 @@ class MessageService {
       if (!membership || membership.softDeletedAt)
         throw new ForbiddenException('LOCATION:NOT_MEMBER');
 
-      const before = this.decodeContent(message).location!;
+      const decoded = this.decodeContent(message);
+      const before = decoded.location!;
       if (!point) {
         if (!message.locationStoppedAt) {
           message.locationStoppedAt = new Date();
@@ -456,7 +524,18 @@ class MessageService {
           throw new ForbiddenException('LOCATION:ENDED');
         }
         if (point.capturedAt <= before.capturedAt) return null;
-        const encrypted = this.cipherMessage(JSON.stringify(point));
+        const encrypted = this.cipherMessage(
+          JSON.stringify(
+            message.hasMessageDetails
+              ? {
+                  content: decoded.content,
+                  reply: decoded.reply,
+                  forwarded: decoded.forwarded,
+                  point,
+                }
+              : point
+          )
+        );
         await messages.update(message.id, encrypted);
         Object.assign(message, encrypted);
       }

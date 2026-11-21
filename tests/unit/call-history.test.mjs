@@ -189,6 +189,7 @@ test('all three call history routes authenticate and authorize the requested rol
   const controllers = new Proxy({}, { get: () => () => {} });
   load('../../src/routes/v1/index.ts', {
     express: { Router: () => router },
+    './statuses': { statusRouter: {} },
     '@appTypes': { UserRole: { USER: 'USER', ADMIN: 'ADMIN', SUPER_ADMIN: 'SUPER_ADMIN' } },
     '@middlewares': { authenticate, authorize, validateDTO: () => () => {} },
     '@dtos': schemas,
