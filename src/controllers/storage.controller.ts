@@ -1,5 +1,7 @@
+import { pipeline } from 'node:stream/promises';
 import { Request, Response } from 'express';
 import { UploadDto, DownloadDto } from '@dtos';
+import { BadRequestException } from '@exceptions';
 import { storageService } from '@services/storage.service';
 import { MessageAttachmentRepository } from '@repositories';
 
@@ -29,6 +31,33 @@ export async function downloadAttachment(_req: Request, res: Response) {
     return res.status(404).json({
       message: 'Attachment not found',
     });
+  }
+
+  if (dto.format === 'audio-bytes') {
+    if (!attachment.contentType.startsWith('audio/')) {
+      throw new BadRequestException('AUDIO_ATTACHMENT_REQUIRED');
+    }
+
+    const controller = new AbortController();
+    const abortOnClose = () => {
+      if (!res.writableFinished) controller.abort();
+    };
+    res.once('close', abortOnClose);
+    try {
+      const { stream, contentLength } = await storageService.getObjectStream(
+        attachment.storageKey,
+        controller.signal
+      );
+      res.type('application/octet-stream');
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (contentLength !== undefined) res.setHeader('Content-Length', contentLength);
+      await pipeline(stream, res, { signal: controller.signal });
+    } catch (error) {
+      if (!controller.signal.aborted && !res.destroyed) throw error;
+    } finally {
+      res.off('close', abortOnClose);
+    }
+    return;
   }
 
   const url = await storageService.createDownloadUrl({

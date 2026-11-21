@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { addHours } from 'date-fns';
@@ -214,6 +215,17 @@ class StorageService {
     }
   }
 
+  async getObjectStream(storageKey: string, abortSignal: AbortSignal) {
+    const { Body, ContentLength } = await r2Client.send(
+      new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: storageKey }),
+      { abortSignal }
+    );
+    if (!(Body instanceof Readable)) {
+      throw new Error('R2 did not return an object stream');
+    }
+    return { stream: Body, contentLength: ContentLength };
+  }
+
   async createDownloadUrl({
     storageKey,
     fileName,
@@ -223,10 +235,12 @@ class StorageService {
     fileName: string;
     contentType: string;
   }) {
+    const responseContentType =
+      contentType === 'audio/m4a' || contentType === 'audio/x-m4a' ? 'audio/mp4' : contentType;
     const command = new GetObjectCommand({
       Bucket: env.R2_BUCKET_NAME,
       Key: storageKey,
-      ResponseContentType: contentType,
+      ResponseContentType: responseContentType,
       ResponseContentDisposition: `attachment; filename="${fileName}"`,
     });
 

@@ -145,6 +145,7 @@ export const UploadSchema = z.object({
 
 export const DownloadSchema = z.object({
   attachmentId: z.uuid(),
+  format: z.literal('audio-bytes').optional(),
 });
 
 export type UploadDto = z.infer<typeof UploadSchema>;
