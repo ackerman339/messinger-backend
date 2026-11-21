@@ -147,7 +147,29 @@ class AdminService {
   }
 
   async listConversationMessages(dto: ListUserMessagesDto) {
-    return messageService.getConversationMessages(dto.userId, { ...dto });
+    const history = await messageService.getConversationMessages(dto.userId, dto);
+    if (dto.cursor) return history;
+
+    const conversation = await ConversationRepository.findOne({
+      where: { id: dto.conversationId },
+      relations: { members: { user: true } },
+      select: {
+        id: true,
+        type: true,
+        members: { conversationId: true, userId: true, user: { id: true, username: true } },
+      },
+    });
+
+    return {
+      ...history,
+      conversation: conversation && {
+        type: conversation.type,
+        members: conversation.members.map(({ userId, user }) => ({
+          userId,
+          username: user?.username ?? null,
+        })),
+      },
+    };
   }
 
   async updateAdminPassword(userId: string, dto: Pick<AdminDto, 'password'>) {
