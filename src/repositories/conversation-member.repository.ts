@@ -49,7 +49,7 @@ export const ConversationMemberRepository = AppDataSource.getRepository(Conversa
     });
   },
 
-  async getRemainingConversations(conversationId: string, manager?: EntityManager) {
+  async countActiveMembers(conversationId: string, manager?: EntityManager) {
     const repository = manager ? manager.getRepository(ConversationMember) : this;
 
     return repository.count({

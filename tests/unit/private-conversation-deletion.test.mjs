@@ -57,7 +57,7 @@ function fixture(type = 'PRIVATE') {
         emptyMessages: async (_id, userId) => {
           members.get(userId).cleared = true;
         },
-        getRemainingConversations: async () =>
+        countActiveMembers: async () =>
           [...members.values()].filter((member) => !member.softDeletedAt).length,
       },
     },

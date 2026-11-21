@@ -30,12 +30,17 @@ const types = {
     EXPIRED: 'EXPIRED',
   },
 };
-const exceptions = { ForbiddenException: Error, NotFoundException: Error };
+const exceptions = {
+  ConflictException: Error,
+  ForbiddenException: Error,
+  NotFoundException: Error,
+};
 function fixture({
   member = null,
   status = 'PENDING',
   expired = false,
   actorRemoved = false,
+  activeMembers = 1,
 } = {}) {
   const invitation = {
     id: 'invite',
@@ -70,6 +75,7 @@ function fixture({
   const dependencies = {
     '@config/database': { AppDataSource: { transaction: async (fn) => fn(manager) } },
     '@appTypes': types,
+    '@constants': { MAX_GROUP_MEMBERS: 50 },
     '@exceptions': exceptions,
     '@entities': {
       Conversation: 'Conversation',
@@ -89,6 +95,7 @@ function fixture({
         bulkCreate: async ([data]) => {
           target = { ...data, softDeletedAt: null };
         },
+        countActiveMembers: async () => activeMembers,
         getMembers: async () => [actor, target].filter(Boolean),
       },
       ConversationEventRepository: { createEvent: async (event) => events.push(event) },
@@ -146,6 +153,33 @@ test('removed owners cannot invite members', async () => {
     f.service.validateGroupInvitation('owner', { conversationId: 'group', targetUserId: 'user' }),
     /USER_IS_NOT_MEMBER/
   );
+});
+test('the fiftieth active member can accept an invitation', async () => {
+  const f = fixture({ activeMembers: 49 });
+  await f.service.acceptGroupInvitation('group', 'user');
+  assert.equal(f.invitation.status, 'ACCEPTED');
+});
+test('a full group rejects invitations and leaves pending invitations unconsumed', async () => {
+  const f = fixture({ activeMembers: 50 });
+  await assert.rejects(
+    f.service.validateGroupInvitation('owner', { conversationId: 'group', targetUserId: 'user' }),
+    /GROUP:MEMBER_LIMIT/
+  );
+  await assert.rejects(f.service.acceptGroupInvitation('group', 'user'), /GROUP:MEMBER_LIMIT/);
+  assert.equal(f.invitation.status, 'PENDING');
+  assert.equal(f.events.length, 0);
+  await f.service.rejectGroupInvitation('group', 'user');
+  assert.equal(f.invitation.status, 'REJECTED');
+});
+test('the owner counts toward the creation limit', async () => {
+  const f = fixture();
+  const members = Array.from({ length: 50 }, (_, index) => `member-${index}`);
+  await assert.rejects(
+    f.service.createGroup('owner', { name: 'Test', members }),
+    /GROUP:MEMBER_LIMIT/
+  );
+  await f.service.createGroup('owner', { name: 'Test', members: ['owner', ...members.slice(1)] });
+  assert.equal(f.notifications.length, 49);
 });
 test('group creation invites unique initial members and skips the owner', async () => {
   const f = fixture();

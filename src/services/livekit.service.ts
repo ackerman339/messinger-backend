@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { env } from '@config/environment';
 import { CallMedia } from '@appTypes';
+import { MAX_GROUP_CALL_PARTICIPANTS } from '@constants';
 import { BadRequestException, BaseException, UnauthorizedException } from '@exceptions';
 
 const JOIN_TTL_SECONDS = 120;
@@ -96,7 +97,7 @@ class LiveKitService {
         name,
         empty_timeout: 60,
         departure_timeout: 20,
-        max_participants: 30,
+        max_participants: MAX_GROUP_CALL_PARTICIPANTS,
       }
     );
     return this.parseResponse(roomSchema, room);

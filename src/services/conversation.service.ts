@@ -8,7 +8,8 @@ import {
   ConversationEventType,
   GroupInvitationStatus,
 } from '@appTypes';
-import { ForbiddenException, NotFoundException } from '@exceptions';
+import { MAX_GROUP_MEMBERS } from '@constants';
+import { ConflictException, ForbiddenException, NotFoundException } from '@exceptions';
 import { groupEvents } from '@events';
 import { Conversation, ConversationMember, GroupInvitation, User } from '@entities';
 import { messageService } from '@services';
@@ -160,6 +161,12 @@ class ConversationService {
   }
 
   async createGroup(ownerId: string, { name, members }: CreateGroupDto) {
+    const invitees = new Set(members ?? []);
+    invitees.delete(ownerId);
+    if (invitees.size >= MAX_GROUP_MEMBERS) {
+      throw new ConflictException('GROUP:MEMBER_LIMIT');
+    }
+
     const result = await AppDataSource.transaction(async (manager) => {
       const conversation = await ConversationRepository.saveConversation(
         ConversationRepository.create({ type: ConversationType.GROUP, name }),
@@ -174,8 +181,7 @@ class ConversationService {
         manager
       );
       const invitations = [];
-      for (const targetId of new Set(members ?? [])) {
-        if (targetId === ownerId) continue;
+      for (const targetId of invitees) {
         invitations.push(
           await GroupInvitationRepository.createInvitation(
             {
@@ -200,6 +206,16 @@ class ConversationService {
       });
     }
     return result.conversation;
+  }
+
+  private async requireGroupCapacity(conversationId: string, manager: EntityManager) {
+    const activeMembers = await ConversationMemberRepository.countActiveMembers(
+      conversationId,
+      manager
+    );
+    if (activeMembers >= MAX_GROUP_MEMBERS) {
+      throw new ConflictException('GROUP:MEMBER_LIMIT');
+    }
   }
 
   async validateGroupInvitation(
@@ -229,6 +245,7 @@ class ConversationService {
       if (target && !target.softDeletedAt) {
         throw new ForbiddenException('GROUP_INVITATION:USER_ALREADY_MEMBER');
       }
+      await this.requireGroupCapacity(conversationId, manager);
       const invitations = manager.getRepository(GroupInvitation);
       const pending = await invitations.findOne({
         where: { conversationId, targetId: targetUserId, status: GroupInvitationStatus.PENDING },
@@ -276,17 +293,23 @@ class ConversationService {
         );
         return { expired: true, members: [] };
       }
-      await invitations.update(
-        { conversationId, targetId: userId, status: GroupInvitationStatus.PENDING },
-        { status: accept ? GroupInvitationStatus.ACCEPTED : GroupInvitationStatus.REJECTED }
-      );
-      if (!accept) return { expired: false, members: [] };
+      const invitationCriteria = {
+        conversationId,
+        targetId: userId,
+        status: GroupInvitationStatus.PENDING,
+      };
+      if (!accept) {
+        await invitations.update(invitationCriteria, { status: GroupInvitationStatus.REJECTED });
+        return { expired: false, members: [] };
+      }
       const member = await manager.getRepository(ConversationMember).findOne({
         where: { conversationId, userId },
       });
       if (member && !member.softDeletedAt) {
         throw new ForbiddenException('GROUP_INVITATION:USER_ALREADY_MEMBER');
       }
+      await this.requireGroupCapacity(conversationId, manager);
+      await invitations.update(invitationCriteria, { status: GroupInvitationStatus.ACCEPTED });
       if (member) {
         await ConversationMemberRepository.restoreConversation(conversationId, userId, manager);
       } else {
@@ -536,7 +559,7 @@ class ConversationService {
 
       await ConversationMemberRepository.markConversationAsDeleted(conversationId, userId, manager);
       await ConversationMemberRepository.emptyMessages(conversationId, userId, manager);
-      const remaining = await ConversationMemberRepository.getRemainingConversations(
+      const remaining = await ConversationMemberRepository.countActiveMembers(
         conversationId,
         manager
       );

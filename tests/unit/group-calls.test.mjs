@@ -55,6 +55,7 @@ const env = {
 };
 const { livekitService: livekit } = load('services/livekit.service', {
   '@config/environment': { env },
+  '@constants': { MAX_GROUP_CALL_PARTICIPANTS: 50 },
   '@appTypes': { CallMedia },
   '@exceptions': exceptions,
 });
@@ -93,7 +94,7 @@ test('signing material is used for RoomService, with operation-specific grants',
   assert.equal(requests[0].url, 'http://livekit:7880/twirp/livekit.RoomService/CreateRoom');
   const token = requests[0].options.headers.authorization.split(' ')[1];
   assert.deepEqual(jwt.verify(token, apiSecret).video, { roomCreate: true });
-  assert.equal(JSON.parse(requests[0].options.body).max_participants, 30);
+  assert.equal(JSON.parse(requests[0].options.body).max_participants, 50);
 });
 
 test('upstream errors are recoverable, and Twirp not_found is safe on leave or end', async (t) => {
