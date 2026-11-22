@@ -90,17 +90,29 @@ class StatusService {
     return status;
   }
 
-  async media(viewerId: string, statusId: string) {
+  private async requireMedia(viewerId: string, statusId: string) {
     const status = await this.requireVisible(viewerId, statusId);
     if (!status.storageKey || !status.contentType)
       throw new NotFoundException('STATUS:MEDIA_NOT_FOUND');
     return {
-      url: await storageService.statusMediaUrl(
-        status.storageKey,
-        status.contentType,
-        status.expiresAt
-      ),
+      storageKey: status.storageKey,
+      contentType: status.contentType,
+      expiresAt: status.expiresAt,
     };
+  }
+
+  async media(viewerId: string, statusId: string) {
+    const { storageKey, expiresAt } = await this.requireMedia(viewerId, statusId);
+    return {
+      url: await storageService.statusMediaUrl(storageKey, expiresAt),
+      contentPath: `/statuses/${statusId}/media/content`,
+    };
+  }
+
+  async streamMedia(viewerId: string, statusId: string, signal: AbortSignal, range?: string) {
+    const { storageKey, contentType } = await this.requireMedia(viewerId, statusId);
+    const object = await storageService.getObjectStream(storageKey, signal, range);
+    return { ...object, contentType };
   }
 
   async view(viewerId: string, statusId: string) {

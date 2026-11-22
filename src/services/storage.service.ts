@@ -224,7 +224,7 @@ class StorageService {
     return upload;
   }
 
-  statusMediaUrl(storageKey: string, contentType: string, expiresAt: Date) {
+  statusMediaUrl(storageKey: string, expiresAt: Date) {
     const remaining = Math.floor((expiresAt.getTime() - Date.now()) / 1000);
     if (remaining <= 0) throw new NotFoundException('STATUS:NOT_FOUND');
     return getSignedUrl(
@@ -232,8 +232,6 @@ class StorageService {
       new GetObjectCommand({
         Bucket: env.R2_BUCKET_NAME,
         Key: storageKey,
-        ResponseContentType: contentType,
-        ResponseCacheControl: 'private, no-store',
       }),
       { expiresIn: Math.min(300, remaining) }
     );
@@ -291,15 +289,19 @@ class StorageService {
     }
   }
 
-  async getObjectStream(storageKey: string, abortSignal: AbortSignal) {
-    const { Body, ContentLength } = await r2Client.send(
-      new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: storageKey }),
+  async getObjectStream(storageKey: string, abortSignal: AbortSignal, range?: string) {
+    const { Body, ContentLength, ContentRange } = await r2Client.send(
+      new GetObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: storageKey,
+        ...(range ? { Range: range } : {}),
+      }),
       { abortSignal }
     );
     if (!(Body instanceof Readable)) {
       throw new Error('R2 did not return an object stream');
     }
-    return { stream: Body, contentLength: ContentLength };
+    return { stream: Body, contentLength: ContentLength, contentRange: ContentRange };
   }
 
   async createDownloadUrl({

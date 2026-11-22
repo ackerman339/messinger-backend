@@ -17,7 +17,7 @@ app.use(
     origin: env.CORS_ORIGIN,
     credentials: env.CORS_CREDENTIALS,
     methods: env.CORS_METHODS,
-    allowedHeaders: env.CORS_ALLOWED_HEADERS,
+    allowedHeaders: [...env.CORS_ALLOWED_HEADERS, 'Range'],
     exposedHeaders: env.CORS_EXPOSED_HEADERS,
   })
 );

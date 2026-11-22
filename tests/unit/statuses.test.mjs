@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { pipeline } from 'node:stream/promises';
+import { Readable, Writable } from 'node:stream';
+import { z } from 'zod';
 import ts from 'typescript';
 
 function fixture() {
@@ -96,9 +99,13 @@ function fixture() {
           uploadClaims++;
           return { storageKey: 'private/object', contentType: 'image/jpeg' };
         },
-        async statusMediaUrl(key, type, expiration) {
-          mediaRequests.push({ key, type, expiration });
+        async statusMediaUrl(key, expiration) {
+          mediaRequests.push({ key, expiration });
           return 'short-lived-url';
+        },
+        async getObjectStream(key, signal, range) {
+          mediaRequests.push({ key, signal, range });
+          return { stream: Readable.from(['ab']), contentLength: 2, contentRange: 'bytes 0-1/4' };
         },
       },
     },
@@ -148,7 +155,10 @@ test('status media and views require an unexpired publication visible to the req
   );
 
   ctx.visible.add('status');
-  assert.deepEqual(await ctx.service.media('friend', 'status'), { url: 'short-lived-url' });
+  assert.deepEqual(await ctx.service.media('friend', 'status'), {
+    url: 'short-lived-url',
+    contentPath: '/statuses/status/media/content',
+  });
   await ctx.service.view('author', 'status');
   await ctx.service.view('friend', 'status');
   await ctx.service.view('friend', 'status');
@@ -159,4 +169,76 @@ test('status media and views require an unexpired publication visible to the req
   await assert.rejects(ctx.service.remove('friend', 'status'), /STATUS:NOT_FOUND/);
   await ctx.service.remove('author', 'status');
   assert.ok(ctx.rows.get('status').expiresAt.getTime() <= Date.now());
+});
+
+test('status playback streams authorized bytes with their MIME type and supports seeking', async () => {
+  const ctx = fixture();
+  await ctx.service.publish('author', 'status', '', 'upload');
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    ctx.service.streamMedia('outsider', 'status', signal, 'bytes=0-1'),
+    /STATUS:NOT_FOUND/
+  );
+  assert.equal(ctx.mediaRequests.length, 0);
+  ctx.visible.add('status');
+  const source = readFileSync(new URL('../../src/routes/v1/statuses.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
+  });
+  const routes = new Map();
+  const router = {
+    use() {},
+    post() {},
+    delete() {},
+    get(path, ...handlers) {
+      routes.set(path, handlers.at(-1));
+    },
+  };
+  const deps = {
+    express: { Router: () => router },
+    zod: { z },
+    'node:stream/promises': { pipeline },
+    '@appTypes': { UserRole: { USER: 'USER' } },
+    '@middlewares': { authenticate() {}, authorize() {}, validateDTO() {} },
+    '@services/status.service': { statusService: ctx.service },
+  };
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', outputText)(
+    (name) => deps[name],
+    module,
+    module.exports
+  );
+
+  const chunks = [];
+  const headers = {};
+  let status;
+  const response = Object.assign(
+    new Writable({
+      write(chunk, _enc, callback) {
+        chunks.push(chunk);
+        callback();
+      },
+    }),
+    {
+      locals: { userId: 'friend', validatedDto: { id: 'status' } },
+      status(code) {
+        status = code;
+        return this;
+      },
+      set(key, value) {
+        if (typeof key === 'string') headers[key] = value;
+        else Object.assign(headers, key);
+        return this;
+      },
+    }
+  );
+  const handle = routes.get('/:id/media/content');
+  await handle({ method: 'GET', get: () => 'bytes=0-1' }, response);
+  assert.equal(ctx.mediaRequests[0].range, 'bytes=0-1');
+  assert.equal(status, 206);
+  assert.equal(headers['Content-Type'], 'image/jpeg');
+  assert.equal(headers['Content-Range'], 'bytes 0-1/4');
+  assert.equal(headers['Content-Length'], '2');
+  assert.equal(headers['Cache-Control'], 'private, no-store');
+  assert.equal(Buffer.concat(chunks).toString(), 'ab');
 });
