@@ -41,7 +41,7 @@ export class CallNegotiation {
 
   @ManyToOne(() => User, {
     nullable: false,
-    onDelete: 'RESTRICT',
+    onDelete: 'CASCADE',
   })
   @JoinColumn({ name: 'offerer_id' })
   offerer: User;

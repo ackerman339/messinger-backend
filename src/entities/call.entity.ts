@@ -27,7 +27,7 @@ export class Call {
 
   @ManyToOne(() => User, {
     nullable: false,
-    onDelete: 'RESTRICT',
+    onDelete: 'CASCADE',
   })
   @JoinColumn({ name: 'caller_id' })
   caller: User;
@@ -37,7 +37,7 @@ export class Call {
 
   @ManyToOne(() => User, {
     nullable: false,
-    onDelete: 'RESTRICT',
+    onDelete: 'CASCADE',
   })
   @JoinColumn({ name: 'callee_id' })
   callee: User;
