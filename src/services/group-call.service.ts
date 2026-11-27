@@ -393,15 +393,9 @@ class GroupCallService {
     if (!room?.name.startsWith(ROOM_PREFIX)) return;
     const id = room.name.slice(ROOM_PREFIX.length);
     if (!uuid.safeParse(id).success) return;
-    // A failed initial ICE attempt can be followed by another join with TURN.
-    // Only a participant that was connected can trigger early room finalization.
-    if (
-      event !== 'room_finished' &&
-      event !== 'participant_joined' &&
-      event !== 'participant_left'
-    ) {
-      return;
-    }
+    // An involuntary departure must leave time for the participant to rejoin.
+    // The explicit leave endpoint still closes an empty room immediately.
+    if (event !== 'room_finished' && event !== 'participant_joined') return;
 
     const groupCall = await AppDataSource.manager.findOneBy(GroupCall, { id, roomSid: room.sid });
     if (!groupCall) return;
@@ -414,14 +408,6 @@ class GroupCallService {
       const call = await manager.findOneBy(GroupCall, { id, roomSid: room.sid });
       if (!call || call.endedAt) return null;
       if (event === 'room_finished') return this.finish(manager, call, call.startedBy);
-      if (event === 'participant_left') {
-        const actorId =
-          participant && uuid.safeParse(participant.identity).success
-            ? participant.identity
-            : call.startedBy;
-        return this.finishIfEmpty(manager, call, actorId);
-      }
-
       // Self-hosted LiveKit can accept a recently issued token after removal.
       if (participant) {
         const member =

@@ -61,6 +61,7 @@ export const CallRecoveredSchema = z.object({
 export const CallSyncSchema = z
   .object({
     syncId: z.uuid(),
+    previousConnectionIds: z.array(z.uuid()).max(8).optional(),
     callId: z.uuid().optional(),
     requestId: z.uuid().optional(),
   })

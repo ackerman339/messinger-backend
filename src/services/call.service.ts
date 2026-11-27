@@ -197,7 +197,7 @@ export class CallService {
   }
 
   async disconnect(userId: string, connectionId: string) {
-    const calls = await CallRepository.endByDisconnectedConnection(userId, connectionId);
+    const calls = await CallRepository.handleSocketDisconnect(userId, connectionId);
 
     return calls.map((call) => ({
       callId: call.id,
@@ -266,17 +266,24 @@ export class CallService {
     }));
   }
 
-  async sync(userId: string, connectionId: string, { callId, requestId }: CallSyncDto) {
-    const result = await CallRepository.findStateForParticipant(userId, {
-      callId,
-      requestId,
-    });
+  async sync(
+    userId: string,
+    connectionId: string,
+    selector: CallSyncDto,
+    isConnectionAvailable: (userId: string, connectionId: string) => boolean
+  ) {
+    const result = await CallRepository.findStateForParticipant(
+      userId,
+      connectionId,
+      selector,
+      isConnectionAvailable
+    );
 
     if (!result) {
       throw new NotFoundException('CALL_NOT_FOUND');
     }
 
-    const { call, negotiation } = result;
+    const { call, negotiation, peerAvailable } = result;
     const isCaller = call.callerId === userId;
     const selectedConnectionId = isCaller ? call.callerConnectionId : call.calleeConnectionId;
     const isSelectedConnection = selectedConnectionId === connectionId;
@@ -298,6 +305,7 @@ export class CallService {
         status: call.status,
         role: isCaller ? 'CALLER' : 'CALLEE',
         isSelectedConnection,
+        peerAvailable,
         isTerminal,
         createdAt: call.createdAt,
         acceptedAt: call.acceptedAt,

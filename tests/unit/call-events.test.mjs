@@ -344,3 +344,71 @@ test('missed notifications do not restore deleted events or expose history delet
   );
   for (const { message } of sent) assert.equal('callerHistoryDeletedAt' in message.data, false);
 });
+
+test('only a previous selected socket can resume a connected call before its deadline', async () => {
+  const deadline = new Date(Date.now() + 60_000);
+  const call = {
+    id: 'call',
+    callerId: 'caller',
+    calleeId: 'callee',
+    callerConnectionId: 'selected-caller',
+    calleeConnectionId: 'selected-callee',
+    status: 'connected',
+    connectionExpiresAt: deadline,
+  };
+  const repository = {
+    findOne: async ({ where }) =>
+      where.some(
+        ({ callerId, calleeId }) => callerId === call.callerId || calleeId === call.calleeId
+      )
+        ? { ...call }
+        : null,
+    save: async (value) => Object.assign(call, value),
+  };
+  const manager = {
+    transaction: async (_isolation, run) => run(manager),
+    getRepository: () => repository,
+  };
+  const { CallRepository } = load('../../src/repositories/call.repository.ts', {
+    './conversation-event.repository': {},
+    './call-negotiation.repository': {},
+    typeorm: {},
+    '@config/database': {
+      AppDataSource: {
+        getRepository: () => ({
+          extend: (methods) => ({ ...methods, manager }),
+        }),
+      },
+    },
+    '@constants': {},
+    '@appTypes': { CallStatus: { ACCEPTED: 'accepted', CONNECTED: 'connected' } },
+    '@entities': {},
+  });
+  const available = new Set(['replacement']);
+  const sync = (user, id, previousConnectionIds) =>
+    CallRepository.findStateForParticipant(
+      user,
+      id,
+      { callId: call.id, previousConnectionIds },
+      (_user, socket) => available.has(socket)
+    );
+
+  assert.equal(await sync('unrelated', 'replacement', ['selected-caller']), null);
+  await sync('caller', 'replacement', ['another-device']);
+  assert.equal(call.callerConnectionId, 'selected-caller');
+
+  const resumed = await sync('caller', 'replacement', ['selected-caller']);
+  assert.equal(resumed.call.callerConnectionId, 'replacement');
+  assert.equal(resumed.peerAvailable, false);
+  assert.equal(resumed.call.connectionExpiresAt, deadline);
+
+  available.add('replacement-callee');
+  const bothConnected = await sync('callee', 'replacement-callee', ['selected-callee']);
+  assert.equal(bothConnected.peerAvailable, true);
+  assert.equal(bothConnected.call.connectionExpiresAt, null);
+
+  call.connectionExpiresAt = new Date(0);
+  available.add('late');
+  await sync('caller', 'late', ['replacement']);
+  assert.equal(call.callerConnectionId, 'replacement');
+});

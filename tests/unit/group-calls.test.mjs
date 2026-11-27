@@ -386,6 +386,8 @@ test('when the last member leaves, the conversation is updated before LiveKit de
     participant: { identity: f.member },
   });
   await f.service.receiveWebhook(body, authorization);
+  assert.equal((await f.service.getActive(f.conversationId, f.member)).id, call.id);
+  assert.equal((await f.service.join(f.conversationId, call.id, f.member)).call.id, call.id);
   await f.service.leave(f.conversationId, call.id, f.member);
 
   assert.equal(f.rooms.size, 0);

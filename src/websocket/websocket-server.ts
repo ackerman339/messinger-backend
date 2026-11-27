@@ -38,7 +38,10 @@ async function authenticate({ connection, socket, userId, sessionId }: WsAuthPar
   connectionManager.attachUser(connection, userId);
   connection.sessionId = sessionId;
 
-  sendMessage(connection, { type: WS_SERVER_EVENTS.WS_AUTHENTICATED, data: { userId } });
+  sendMessage(connection, {
+    type: WS_SERVER_EVENTS.WS_AUTHENTICATED,
+    data: { userId, connectionId: connection.id },
+  });
 
   try {
     await offlineSyncService.syncPendingMessages(userId, connection);

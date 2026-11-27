@@ -11,7 +11,11 @@ import {
 } from 'typeorm';
 import { AppDataSource } from '@config/database';
 import { CallHistoryDto } from '@dtos';
-import { CALL_CONNECTION_TIMEOUT_MS, CALL_RING_TIMEOUT_MS } from '@constants';
+import {
+  CALL_CONNECTION_TIMEOUT_MS,
+  CALL_RECOVERY_TIMEOUT_MS,
+  CALL_RING_TIMEOUT_MS,
+} from '@constants';
 import { CallStatus, CallNegotiationStatus } from '@appTypes';
 import { Call, CallNegotiation } from '@entities';
 
@@ -361,52 +365,38 @@ export const CallRepository = AppDataSource.getRepository(Call).extend({
     });
   },
 
-  async endByDisconnectedConnection(userId: string, connectionId: string) {
+  async handleSocketDisconnect(userId: string, connectionId: string) {
     return this.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(Call);
+      const selected = [
+        { callerId: userId, callerConnectionId: connectionId },
+        { calleeId: userId, calleeConnectionId: connectionId },
+      ];
+
+      // Established calls retain their selected sockets so the same client can resume.
+      await repository.update(
+        selected.map((participant) => ({
+          ...participant,
+          status: CallStatus.CONNECTED,
+          connectionExpiresAt: IsNull(),
+        })),
+        { connectionExpiresAt: new Date(Date.now() + CALL_RECOVERY_TIMEOUT_MS) }
+      );
+
+      const now = new Date();
       const result = await manager
         .createQueryBuilder()
         .update(Call)
-        .set({
-          status: CallStatus.ENDED,
-          endedAt: new Date(),
-          expiresAt: null,
-          connectionExpiresAt: null,
-          recoveryExpiresAt: null,
+        .set({ status: CallStatus.ENDED, endedAt: now, expiresAt: null })
+        .where({
+          callerId: userId,
+          callerConnectionId: connectionId,
+          status: CallStatus.RINGING,
         })
-        .where(
-          `(
-            caller_id = :userId
-            AND caller_connection_id = :connectionId
-            AND status IN (:...callerStatuses)
-          )`,
-          {
-            userId,
-            connectionId,
-            callerStatuses: [CallStatus.RINGING, CallStatus.ACCEPTED, CallStatus.CONNECTED],
-          }
-        )
-        .orWhere(
-          `(
-            callee_id = :userId
-            AND callee_connection_id = :connectionId
-            AND status IN (:...calleeStatuses)
-          )`,
-          {
-            userId,
-            connectionId,
-            calleeStatuses: [CallStatus.ACCEPTED, CallStatus.CONNECTED],
-          }
-        )
         .returning(['id', 'callerId', 'calleeId', 'endedAt'])
         .execute();
 
-      const calls = result.raw as ClosedCallRow[];
-
-      for (const call of calls) {
-        await CallNegotiationRepository.cancelPendingForCall(manager, call.id);
-      }
-
-      return calls;
+      return result.raw as ClosedCallRow[];
     });
   },
 
@@ -470,8 +460,8 @@ export const CallRepository = AppDataSource.getRepository(Call).extend({
           connectionExpiresAt: null,
           recoveryExpiresAt: null,
         })
-        .where('"status" = :status', {
-          status: CallStatus.ACCEPTED,
+        .where('"status" IN (:...statuses)', {
+          statuses: [CallStatus.ACCEPTED, CallStatus.CONNECTED],
         })
         .andWhere('"connection_expires_at" <= :now', { now })
         .returning(['id', 'callerId', 'calleeId', 'endedAt'])
@@ -520,12 +510,15 @@ export const CallRepository = AppDataSource.getRepository(Call).extend({
 
   async findStateForParticipant(
     userId: string,
+    connectionId: string,
     selector: {
       callId?: string;
       requestId?: string;
-    }
+      previousConnectionIds?: string[];
+    },
+    isConnectionAvailable: (userId: string, connectionId: string) => boolean
   ) {
-    return this.manager.transaction('REPEATABLE READ', async (manager) => {
+    return this.manager.transaction('READ COMMITTED', async (manager) => {
       const repository = manager.getRepository(Call);
 
       const lookup = selector.callId ? { id: selector.callId } : { requestId: selector.requestId! };
@@ -541,10 +534,39 @@ export const CallRepository = AppDataSource.getRepository(Call).extend({
             calleeId: userId,
           },
         ],
+        lock: { mode: 'pessimistic_write' },
       });
 
       if (!call) {
         return null;
+      }
+
+      const isCaller = call.callerId === userId;
+      const connectionField = isCaller ? 'callerConnectionId' : 'calleeConnectionId';
+      const selectedId = call[connectionField];
+      const peerId = isCaller ? call.calleeId : call.callerId;
+      const peerConnectionId = isCaller ? call.calleeConnectionId : call.callerConnectionId;
+      const peerAvailable = !!peerConnectionId && isConnectionAvailable(peerId, peerConnectionId);
+      const deadline = call.connectionExpiresAt?.getTime();
+      const connecting =
+        call.status === CallStatus.ACCEPTED || call.status === CallStatus.CONNECTED;
+
+      if (connecting && (deadline === undefined || deadline > Date.now())) {
+        const canResume =
+          selectedId &&
+          selectedId !== connectionId &&
+          selector.previousConnectionIds?.includes(selectedId) &&
+          isConnectionAvailable(userId, connectionId);
+
+        if (canResume) call[connectionField] = connectionId;
+        const clearDisconnectDeadline =
+          call.status === CallStatus.CONNECTED &&
+          call.connectionExpiresAt &&
+          peerAvailable &&
+          call[connectionField] === connectionId &&
+          isConnectionAvailable(userId, connectionId);
+        if (clearDisconnectDeadline) call.connectionExpiresAt = null;
+        if (canResume || clearDisconnectDeadline) await repository.save(call);
       }
 
       const negotiation = call.currentNegotiationId
@@ -559,6 +581,7 @@ export const CallRepository = AppDataSource.getRepository(Call).extend({
       return {
         call,
         negotiation,
+        peerAvailable,
       };
     });
   },

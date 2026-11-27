@@ -96,7 +96,7 @@ class LiveKitService {
       {
         name,
         empty_timeout: 60,
-        departure_timeout: 20,
+        departure_timeout: 60,
         max_participants: MAX_GROUP_CALL_PARTICIPANTS,
       }
     );
