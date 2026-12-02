@@ -15,6 +15,7 @@ import {
   CallReferenceDto,
   CallSdpDto,
   CallIceCandidateDto,
+  CallIceCandidateAckDto,
   CallSignalAckDto,
   CallNegotiationInitDto,
   CallRecoveredDto,
@@ -108,6 +109,10 @@ export function registerEventHandlers() {
   dispatcher.register<CallSyncDto>(WS_CLIENT_EVENTS.CALL_SYNC, callSyncHandler);
   dispatcher.register<CallIceCandidateDto>(
     WS_CLIENT_EVENTS.CALL_ICE_CANDIDATE,
+    callIceCandidateHandler
+  );
+  dispatcher.register<CallIceCandidateAckDto>(
+    WS_CLIENT_EVENTS.CALL_ICE_CANDIDATE_ACK,
     callIceCandidateHandler
   );
   dispatcher.register<CallNegotiationInitDto>(

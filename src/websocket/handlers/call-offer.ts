@@ -42,6 +42,7 @@ export async function callOfferHandler({ connection, message }: WsHandlers<CallS
       offererId: route.offererId,
       signalId: route.signalId,
       sdp: data.sdp,
+      supportsIceCandidateAck: data.supportsIceCandidateAck,
     },
   });
 }

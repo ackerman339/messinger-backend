@@ -65,13 +65,14 @@ services:
           udp_port: 7882
           use_external_ip: false
           node_ip: "${TURN_PUBLIC_IP:?TURN_PUBLIC_IP is required}"
+          # LiveKit decodes TURN server ports as integers.
           turn_servers:
             - host: "${TURN_HOST:?TURN_HOST is required}"
-              port: "${TURN_PORT:?TURN_PORT is required}"
+              port: ${TURN_PORT:?TURN_PORT is required}
               protocol: udp
               secret: "${TURN_SECRET:?TURN_SECRET is required}"
             - host: "${TURN_HOST:?TURN_HOST is required}"
-              port: "${TURN_PORT:?TURN_PORT is required}"
+              port: ${TURN_PORT:?TURN_PORT is required}
               protocol: tcp
               secret: "${TURN_SECRET:?TURN_SECRET is required}"
 

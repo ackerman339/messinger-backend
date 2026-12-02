@@ -11,7 +11,8 @@ type SignalRoute = {
 export async function resolveCallSignalReceiver(
   connection: Connection,
   userId: string,
-  route: SignalRoute
+  route: SignalRoute,
+  { allowUnavailable = false } = {}
 ) {
   // The connection may have closed during the database operation.
   const isConnected = connectionManager
@@ -27,9 +28,9 @@ export async function resolveCallSignalReceiver(
     .getUserConnections(route.receiverId)
     .find((candidate) => candidate.id === route.receiverConnectionId);
 
-  if (!receiverConnection) {
+  if (!receiverConnection && !allowUnavailable) {
     throw new ForbiddenException('CALL_RECEIVER_NOT_CONNECTED');
   }
 
-  return receiverConnection;
+  return receiverConnection ?? null;
 }

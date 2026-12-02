@@ -100,7 +100,11 @@ export class CallNegotiationService {
     };
   }
 
-  async iceCandidate(userId: string, connectionId: string, data: CallIceCandidateDto) {
+  async iceCandidate(
+    userId: string,
+    connectionId: string,
+    data: Pick<CallIceCandidateDto, 'callId' | 'negotiationId'>
+  ) {
     const result = await CallNegotiationRepository.processSignal({
       callId: data.callId,
       negotiationId: data.negotiationId,

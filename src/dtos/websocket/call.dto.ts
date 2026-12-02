@@ -18,6 +18,7 @@ export const CallSdpSchema = z.object({
   callId: z.uuid(),
   sdp: z.string().min(1).max(65_536),
   negotiationId: z.uuid(),
+  supportsIceCandidateAck: z.literal(true).optional(),
 });
 
 export const IceCandidateSchema = z.object({
@@ -27,11 +28,18 @@ export const IceCandidateSchema = z.object({
   usernameFragment: z.string().nullable().optional(),
 });
 
-export const CallIceCandidateSchema = z.object({
+const CallIceCandidateReferenceSchema = z.object({
   callId: z.uuid(),
   negotiationId: z.uuid(),
+  sequence: z.number().int().positive(),
+});
+
+export const CallIceCandidateSchema = CallIceCandidateReferenceSchema.extend({
+  sequence: CallIceCandidateReferenceSchema.shape.sequence.optional(),
   candidate: IceCandidateSchema.nullable(),
 });
+
+export const CallIceCandidateAckSchema = CallIceCandidateReferenceSchema;
 
 export const CallSignalAckSchema = z.object({
   callId: z.uuid(),
@@ -75,6 +83,7 @@ export type CallInitDto = z.infer<typeof CallInitSchema>;
 export type CallReferenceDto = z.infer<typeof CallReferenceSchema>;
 export type CallSdpDto = z.infer<typeof CallSdpSchema>;
 export type CallIceCandidateDto = z.infer<typeof CallIceCandidateSchema>;
+export type CallIceCandidateAckDto = z.infer<typeof CallIceCandidateAckSchema>;
 export type CallSignalAckDto = z.infer<typeof CallSignalAckSchema>;
 export type CallNegotiationInitDto = z.infer<typeof CallNegotiationInitSchema>;
 export type CallRecoveredDto = z.infer<typeof CallRecoveredSchema>;

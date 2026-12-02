@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import { z } from 'zod';
 
 function load(path, dependencies) {
   const source = fs.readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -74,6 +75,98 @@ function fixture(changed = true, hasConversation = true) {
   });
   return { service: new CallService(), saved, call };
 }
+
+test('ICE candidates and acknowledgements are forwarded within the current negotiated call', async () => {
+  const constants = load('../../src/constants/websocket.ts', {});
+  const types = load('../../src/types/call.ts', {});
+  const dtos = load('../../src/dtos/websocket/call.dto.ts', {
+    zod: { z },
+    '@constants': constants,
+    '@appTypes': types,
+  });
+  const callId = '45f98662-d44e-4e45-9b32-cc1eb4fac697';
+  const negotiationId = '2b319d89-6bc7-4461-b861-23e0c4d7e425';
+  const staleNegotiation = 'b685cb0c-43ae-46a8-bc74-f8d67650fea2';
+  const caller = { id: 'caller-socket', userId: 'caller' };
+  const callee = { id: 'callee-socket', userId: 'callee' };
+  const connections = new Map([
+    [caller.userId, [caller]],
+    [callee.userId, [callee]],
+  ]);
+  const routed = [];
+  const delivered = [];
+  const services = load('../../src/services/call-negotiation.service.ts', {
+    'node:crypto': {},
+    '@constants': constants,
+    '@exceptions': { ForbiddenException: Error },
+    '@repositories': {
+      CallNegotiationRepository: {
+        async processSignal(data) {
+          routed.push(data);
+          const sender = [caller, callee].find(
+            (participant) =>
+              participant.userId === data.userId && participant.id === data.connectionId
+          );
+          if (data.callId !== callId || data.negotiationId !== negotiationId || !sender)
+            return null;
+          const receiver = sender === caller ? callee : caller;
+          return {
+            call: { id: callId, callerId: caller.userId, calleeId: callee.userId },
+            negotiation: { id: negotiationId },
+            receiverId: receiver.userId,
+            receiverConnectionId: receiver.id,
+          };
+        },
+      },
+    },
+  });
+  const forwarding = load('../../src/websocket/handlers/foward-call-signal.ts', {
+    '@exceptions': { ForbiddenException: Error },
+    '../managers/connection-manager': {
+      connectionManager: { getUserConnections: (userId) => connections.get(userId) ?? [] },
+    },
+    '../handlers/call-disconnect': { callDisconnectHandler: async () => {} },
+  });
+  const { callIceCandidateHandler } = load('../../src/websocket/handlers/call-ice-candidate.ts', {
+    '@constants': constants,
+    '@dtos': dtos,
+    '@services': services,
+    './foward-call-signal': forwarding,
+    '../authenticate-guard': { requireAuthentication: () => {} },
+    '../send-message': {
+      sendMessage: (connection, message) => delivered.push({ connection, message }),
+    },
+  });
+  const { CALL_ICE_CANDIDATE, CALL_ICE_CANDIDATE_ACK } = constants.WS_CLIENT_EVENTS;
+  const exchange = (connection, type, data) =>
+    callIceCandidateHandler({ connection, message: { type, data } });
+  const reference = { callId, negotiationId };
+  const candidate = { ...reference, sequence: 1, candidate: null };
+  const ack = { ...reference, sequence: 1 };
+  const legacy = { ...reference, candidate: { candidate: 'legacy' } };
+
+  await exchange(caller, CALL_ICE_CANDIDATE, candidate);
+  await exchange(callee, CALL_ICE_CANDIDATE_ACK, ack);
+  await exchange(callee, CALL_ICE_CANDIDATE, legacy);
+  await assert.rejects(
+    exchange(callee, CALL_ICE_CANDIDATE_ACK, { ...ack, negotiationId: staleNegotiation }),
+    /CALL_ICE_CANDIDATE_NOT_ALLOWED/
+  );
+  await assert.rejects(
+    exchange({ ...callee, id: 'displaced-socket' }, CALL_ICE_CANDIDATE_ACK, ack),
+    /CALL_ICE_CANDIDATE_NOT_ALLOWED/
+  );
+  await assert.rejects(exchange(callee, CALL_ICE_CANDIDATE_ACK, { ...ack, sequence: 0 }));
+  connections.delete(callee.userId);
+  await exchange(caller, CALL_ICE_CANDIDATE, candidate);
+  await assert.rejects(exchange(caller, CALL_ICE_CANDIDATE, legacy), /CALL_RECEIVER_NOT_CONNECTED/);
+  assert.deepEqual(delivered, [
+    { connection: callee, message: { type: CALL_ICE_CANDIDATE, data: candidate } },
+    { connection: caller, message: { type: CALL_ICE_CANDIDATE_ACK, data: ack } },
+    { connection: caller, message: { type: CALL_ICE_CANDIDATE, data: legacy } },
+  ]);
+  assert.ok(routed.every(({ action }) => action.kind === 'ice'));
+});
 
 test('accept does not create a conversation event', async () => {
   const { service, saved, call } = fixture();
