@@ -11,16 +11,17 @@ class TurnService {
     // Generate HMAC-SHA1 using the shared TURN secret
     const credential = createHmac('sha1', env.TURN_SECRET).update(username).digest('base64');
 
+    const turnAddress = `${env.TURN_HOST}:${env.TURN_PORT}`;
+    const turnUrls = [`turn:${turnAddress}?transport=udp`, `turn:${turnAddress}?transport=tcp`];
+
+    if (env.TURN_TLS_PORT !== undefined) {
+      turnUrls.push(`turns:${env.TURN_HOST}:${env.TURN_TLS_PORT}?transport=tcp`);
+    }
+
     return {
       iceServers: [
-        {
-          urls: `stun:${env.TURN_HOST}:${env.TURN_PORT}`,
-        },
-        {
-          urls: `turn:${env.TURN_HOST}:${env.TURN_PORT}?transport=udp`,
-          username,
-          credential,
-        },
+        { urls: `stun:${turnAddress}` },
+        ...turnUrls.map((urls) => ({ urls, username, credential })),
       ],
       ttl: env.TURN_TTL,
     };

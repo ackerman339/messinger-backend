@@ -40,14 +40,15 @@ services:
     container_name: coturn-staging
     network_mode: host
     restart: unless-stopped
+    entrypoint: ['turnserver']
     command:
       - -c
-      - /etc/coturn/turnserver.conf
+      - /etc/coturn/turnserver.staging.conf
       - --static-auth-secret=${TURN_SECRET:?TURN_SECRET is required}
       - --external-ip=${TURN_PUBLIC_IP:?TURN_PUBLIC_IP is required}
       - --realm=${TURN_HOST:?TURN_HOST is required}
     volumes:
-      - ./infrastructure/coturn/turnserver.staging.conf:/etc/coturn/turnserver.conf:ro
+      - ./infrastructure/coturn:/etc/coturn:ro
 
   livekit:
     image: livekit/livekit-server:v1.13.11
@@ -66,11 +67,11 @@ services:
           node_ip: "${TURN_PUBLIC_IP:?TURN_PUBLIC_IP is required}"
           turn_servers:
             - host: "${TURN_HOST:?TURN_HOST is required}"
-              port: 3478
+              port: "${TURN_PORT:?TURN_PORT is required}"
               protocol: udp
               secret: "${TURN_SECRET:?TURN_SECRET is required}"
             - host: "${TURN_HOST:?TURN_HOST is required}"
-              port: 3478
+              port: "${TURN_PORT:?TURN_PORT is required}"
               protocol: tcp
               secret: "${TURN_SECRET:?TURN_SECRET is required}"
 

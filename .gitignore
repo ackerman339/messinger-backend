@@ -12,6 +12,9 @@ build/
 .env.staging
 .env.production
 
+# Coturn TLS certificates and private keys
+/infrastructure/coturn/tls/
+
 # Logs
 logs/
 *.log

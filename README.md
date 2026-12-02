@@ -51,6 +51,30 @@ docker-compose up -d
 docker-compose down
 ```
 
+### TURN for one-to-one calls in staging
+
+`/turn/credentials` advertises TURN over UDP and TCP on `TURN_PORT` (3478 by
+default). Keep this value aligned with `listening-port` in
+`infrastructure/coturn/turnserver.staging.conf`. Allow both transports on that
+port and UDP on coturn's relay range 49160–49200.
+
+To enable TURN over TLS, provision a publicly trusted certificate for
+`TURN_HOST`. Put `fullchain.pem` and `privkey.pem` in
+`infrastructure/coturn/tls/` on the VPS. Grant the coturn container user
+read access to those files and keep the private key restricted. In
+`turnserver.staging.conf`, uncomment `tls-listening-port`, `cert`, and `pkey`.
+Allow inbound TCP on the TLS port and set `TURN_TLS_PORT`
+in `.env` to that same port so the API advertises it. Use 5349 when HTTPS already
+occupies port 443 on the VPS.
+
+Update `docker-compose.staging.yml` and `infrastructure/coturn/turnserver.staging.conf`
+on the VPS alongside the API image, then recreate the services with
+`docker compose -f docker-compose.staging.yml up -d --force-recreate coturn api`.
+Restart coturn after certificate renewal if the certificate files have changed.
+To verify the fallback from a phone on mobile data, test one TURN URL at a time
+with relay-only ICE, then confirm two-way audio and the selected relay transport
+for UDP, TCP, and TLS.
+
 ## Scripts
 
 | Script                 | Description                      |
